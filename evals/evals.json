@@ -1,0 +1,23 @@
+{
+  "skill_name": "jar-security-scanner",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Scan all JAR files in /opt/myapp/lib for security vulnerabilities",
+      "expected_output": "A result.json file with scan results, skipping third-party JARs and merging vulnerabilities from all tools",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "I need to check my Java application for security issues. The JARs are in ./target/lib directory",
+      "expected_output": "result.json with vulnerability scan results for custom application JARs, third-party libraries skipped",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Run security scan on these specific JAR files: /path/to/app1.jar, /path/to/app2.jar",
+      "expected_output": "result.json containing scan results for the specified JAR files only",
+      "files": []
+    }
+  ]
+}

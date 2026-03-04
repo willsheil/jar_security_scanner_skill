@@ -1,0 +1,1 @@
+D:\AI\jar-security-scanner\scripts\dependency-check-12.2.0-release\dependency-check\bin> dependency-check.bat --out . -f JSON --scan D:\AI\jar-security-scanner\scripts\findsecbugs-cli-1.4.4.jar
