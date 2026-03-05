@@ -18,12 +18,12 @@ def get_base_dir() -> str:
     Get the base directory for data files.
 
     Priority:
-    1. JAR_SCANNER_HOME environment variable
+    1. JAR_IDENTIFIER_HOME environment variable
     2. Parent directory of scripts/ (when running from project)
     3. Same directory as this script (when running as skill)
     """
     # Check environment variable first
-    env_home = os.environ.get("JAR_SCANNER_HOME")
+    env_home = os.environ.get("JAR_IDENTIFIER_HOME")
     if env_home and os.path.isdir(env_home):
         return env_home
 
@@ -51,8 +51,8 @@ CACHE_FILE = os.path.join(BASE_DIR, "third_party_cache.json")
 # Dynamic patterns file (auto-generated from LLM classifications, absolute path)
 DYNAMIC_PATTERNS_FILE = os.path.join(BASE_DIR, "third_party_patterns.json")
 
-# Debug mode - set JAR_SCANNER_DEBUG=1 to enable
-DEBUG_MODE = os.environ.get("JAR_SCANNER_DEBUG", "").lower() in ("1", "true", "yes")
+# Debug mode - set JAR_IDENTIFIER_DEBUG=1 to enable
+DEBUG_MODE = os.environ.get("JAR_IDENTIFIER_DEBUG", "").lower() in ("1", "true", "yes")
 
 
 def debug_log(message: str):

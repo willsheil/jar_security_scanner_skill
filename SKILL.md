@@ -1,54 +1,48 @@
 ---
-name: jar-security-scanner
-description: JAR package security scanning tool with AI-based heuristic classification. Uses multi-LLM voting mechanism to intelligently identify and skip third-party open-source components, focusing scans on custom application code. Dynamically learns third-party patterns and outputs merged vulnerabilities to result.json and file summary to scan_summary.json. Use this skill whenever the user mentions JAR scanning, security audit of JAR files, vulnerability scanning of Java archives, or needs to scan JAR packages for security issues - even if they don't explicitly say "JAR security scanner".
+name: jar-opensource-identifier
+description: JAR package open-source component identifier with AI-based heuristic classification. Uses multi-LLM voting mechanism to intelligently identify third-party open-source components vs custom application code. Dynamically learns third-party patterns and outputs classification results to classification_report.json. Use this skill whenever the user mentions JAR classification, open-source detection, identifying third-party libraries, or needs to classify JAR packages - even if they don't explicitly say "JAR identifier".
 ---
 
-# JAR Security Scanner
+# JAR Open-Source Identifier
 
-This skill scans JAR packages for security vulnerabilities using multiple scanning tools with AI-based third-party component detection.
+This skill identifies whether JAR packages are third-party open-source components or custom application code using AI-based classification.
 
 ## Architecture
 
 ```
-jar-security-scanner/
+jar-opensource-identifier/
 ├── SKILL.md                    # This file - skill instructions
 ├── scripts/
-│   ├── jar_scanner.py          # Main scanner orchestrator
-│   ├── llm_client.py           # Multi-LLM client with voting (includes hardcoded config)
+│   ├── jar_identifier.py       # Main identifier script
+│   ├── llm_client.py           # Multi-LLM client with voting
 │   └── third_party_classifier.py # AI-based component classification
-├── Skill/                       # Scanning tools directory
-│   └── dependency-check-wrapper.py
-├── .env                         # LLM configuration (optional, overrides hardcoded)
-├── third_party_cache.json       # Classification cache (auto-generated)
-├── third_party_patterns.json    # Learned patterns (auto-generated)
-└── classification.log           # Classification log (auto-generated)
+├── .env                        # LLM configuration (optional, overrides hardcoded)
+├── third_party_cache.json      # Classification cache (auto-generated)
+├── third_party_patterns.json   # Learned patterns (auto-generated)
+└── classification.log          # Classification log (auto-generated)
 ```
 
 ## What This Skill Does
 
-1. **Scans JAR files** in a specified path or from a provided list
+1. **Identifies JAR files** in a specified path or from a provided list
 2. **AI-powered third-party detection** - Uses multi-LLM voting mechanism with dynamic pattern learning
-3. **Skips third-party open-source components** - Identified via three-layer detection (dynamic patterns + manifest + AI)
-4. **Runs scanning tools** sequentially from the `Skill/` directory
-5. **Merges all findings** from all tools
-6. **Outputs detailed results** to `result.json` in JSON format
-7. **Outputs file summary** to `scan_summary.json` with all processed files, open-source status, and vulnerability counts
+3. **Classifies each JAR** as either third-party open-source or custom application code
+4. **Uses three-layer detection** - Dynamic patterns + manifest inspection + AI classification
+5. **Outputs detailed classification report** to `classification_report.json`
 
 ## Prerequisites
 
-- JAR files to scan must exist at the specified path
-- Scanning tools must be present in the `Skill/` directory
-- Each tool must output results in JSON format
+- JAR files to classify must exist at the specified path
 - **LLM configuration**: Hardcoded in `scripts/llm_client.py` by default, or via `.env` file (optional)
 
 ## How to Identify Third-Party Components (Three-Layer Detection)
 
-Use the following three-layer mechanism to determine whether to skip third-party open-source packages (ordered from fastest to slowest):
+Use the following three-layer mechanism to determine whether a JAR is a third-party open-source package (ordered from fastest to slowest):
 
 ### Layer 1: Dynamic Filename Patterns (Learned from AI)
 
 Check if the JAR filename matches patterns in `third_party_patterns.json`:
-- These patterns are learned and saved by AI during previous scans
+- These patterns are learned and saved by AI during previous classifications
 - Examples: `spring-.*\.jar$`, `guava-.*\.jar$`, `hutool-.*\.jar$`
 - **Note**: No hardcoded patterns are used to avoid false positives on custom applications
 
@@ -72,15 +66,15 @@ If the first two layers cannot determine the result, use LLM for intelligent cla
 #### Confidence Levels
 | Confidence | Condition | Behavior |
 |------------|-----------|----------|
-| `high` | All LLMs agree unanimously | Skip scanning |
-| `medium` | Majority of LLMs agree | Skip scanning |
-| `low` | Tie or no LLMs configured | Continue scanning (safe fallback) |
+| `high` | All LLMs agree unanimously | Trust classification |
+| `medium` | Majority of LLMs agree | Trust classification |
+| `low` | Tie or no LLMs configured | Default to custom (safe fallback) |
 
 #### Dynamic Pattern Learning
 When AI confirms a JAR is a third-party component:
 1. Extract component information (name, pattern, vendor)
 2. Save the pattern to `third_party_patterns.json`
-3. Future scans can match directly without calling LLM again
+3. Future classifications can match directly without calling LLM again
 
 #### LLM Configuration
 
@@ -131,39 +125,27 @@ LLM_2_API_KEY=sk-ant-xxx
 - Avoids repeated LLM calls for the same file
 - Classification log recorded in `classification.log`
 
-**Decision Logic**: Skip scanning if ANY layer indicates the JAR is a third-party component. **Safe Fallback**: If AI classification fails, default to scanning.
+**Decision Logic**: Third-party if ANY layer indicates the JAR is a third-party component. **Safe Fallback**: If classification fails, default to custom code.
 
-## Scanning Process
+## Classification Process
 
 ### Step 1: Discover JAR Files
 
 If the user provides a **directory path**:
 - Recursively find all `.jar` files in that directory
-- Filter out third-party components using the three-layer detection mechanism
 
 If the user provides a **list of JAR files**:
 - Verify each file exists
-- Filter out third-party components
 
-### Step 2: Identify Available Tools
+### Step 2: Classify Each JAR
 
-List all executable files/scripts in the `Skill/` directory:
-- On Unix: `find Skill/ -type f -executable`
-- On Windows: Scan `Skill/` directory for `.exe`, `.bat`, `.cmd`, `.ps1`, `.sh` files
-- Sort tools alphabetically for consistent ordering
+For each JAR file:
+1. Check dynamic filename patterns (Layer 1)
+2. Check manifest vendor fields (Layer 2)
+3. If undetermined, use AI classification (Layer 3)
+4. Record classification method, confidence, and details
 
-### Step 3: Run Scans Sequentially
-
-For each JAR file (that passed filtering):
-1. Initialize an empty vulnerability list for this JAR
-2. For each tool in the `Skill/` directory (in sorted order):
-   - Execute the tool with the JAR file path as input
-   - Capture the tool's JSON output
-   - Parse the JSON and extract vulnerability information
-   - Merge vulnerabilities into the JAR's vulnerability list
-3. Store the merged results
-
-### Step 4: Generate result.json
+### Step 3: Generate classification_report.json
 
 Output format (JSON):
 
@@ -171,130 +153,84 @@ Output format (JSON):
 {
   "scan_timestamp": "2025-02-25T17:25:39Z",
   "scan_directory": "/path/to/jars",
-  "total_jars_found": 10,
-  "jars_scanned": 5,
-  "jars_skipped": 5,
-  "results": [
+  "summary": {
+    "total_files": 10,
+    "third_party_files": 7,
+    "custom_files": 3,
+    "by_method": {
+      "filename_pattern": 3,
+      "manifest_vendor": 2,
+      "ai_classification": 5
+    }
+  },
+  "classifications": [
     {
-      "jar_file": "myapp.jar",
-      "file_path": "/path/to/myapp.jar",
-      "vulnerabilities": [
-        {
-          "tool": "tool-name",
-          "severity": "HIGH",
-          "cve": "CVE-2024-1234",
-          "title": "Deserialization vulnerability",
-          "description": "Detailed description of the vulnerability",
-          "affected_component": "com.example.VulnerableClass",
-          "remediation": "Upgrade to version X.Y.Z or apply patch"
-        }
-      ]
+      "jar_name": "myapp-core-1.0.0.jar",
+      "is_third_party": false,
+      "method": "ai_classification",
+      "confidence": "high",
+      "details": {
+        "reason": "ai_says_custom"
+      },
+      "timestamp": "2025-02-25T17:25:39Z"
+    },
+    {
+      "jar_name": "spring-context-5.3.20.jar",
+      "is_third_party": true,
+      "method": "filename_pattern",
+      "confidence": "high",
+      "details": {
+        "source": "dynamic_patterns"
+      },
+      "timestamp": "2025-02-25T17:25:39Z"
     }
   ]
 }
 ```
 
-**Important notes**:
-- If a JAR has no vulnerabilities, include it with an empty `vulnerabilities` array
-- Merge vulnerabilities from all tools into a single list per JAR
-- Include the tool name that found each vulnerability for traceability
-- Handle cases where tools fail or produce invalid JSON gracefully (log the error, continue)
-
-### Step 5: Generate scan_summary.json
-
-Generate a summary file `scan_summary.json` that records ALL processed JAR files with the following format:
-
-```json
-{
-  "scan_timestamp": "2025-02-25T17:25:39Z",
-  "scan_directory": "/path/to/jars",
-  "files": [
-    {
-      "file_name": "myapp-core-1.0.0.jar",
-      "is_open_source": false,
-      "vulnerability_count": 3
-    },
-    {
-      "file_name": "spring-context-5.3.20.jar",
-      "is_open_source": true,
-      "vulnerability_count": 0
-    },
-    {
-      "file_name": "commons-lang3-3.12.0.jar",
-      "is_open_source": true,
-      "vulnerability_count": 0
-    },
-    {
-      "file_name": "myapp-utils-2.1.0.jar",
-      "is_open_source": false,
-      "vulnerability_count": 0
-    }
-  ],
-  "summary": {
-    "total_files": 4,
-    "open_source_files": 2,
-    "custom_files": 2,
-    "total_vulnerabilities": 3
-  }
-}
-```
-
 **Field descriptions**:
-- `file_name`: The name of the JAR file (not the full path)
-- `is_open_source`: `true` if the file was identified as a third-party open-source component, `false` otherwise
-- `vulnerability_count`: Number of vulnerabilities found. Always `0` for open-source components (since they are skipped)
-
-**Important notes**:
-- This file must include ALL JAR files found during discovery, both scanned and skipped
-- Open-source components always have `vulnerability_count: 0` because they are not scanned
-- Non-open-source components show the actual vulnerability count from scanning tools
+- `jar_name`: The name of the JAR file
+- `is_third_party`: `true` if identified as third-party open-source, `false` if custom code
+- `method`: How the classification was made (filename_pattern, manifest_vendor, ai_classification, fallback)
+- `confidence`: Classification confidence (high, medium, low)
+- `details`: Additional classification details
 
 ## Error Handling
 
-- If a tool fails to execute: Log the error, continue with next tool
-- If a tool produces invalid JSON: Log the error, continue with next tool
-- If `Skill/` directory doesn't exist: Report error to user, exit
-- If no JAR files found after filtering: Report to user, create empty result.json with `jars_scanned: 0`
+- If AI classification fails: Default to custom code (safe fallback)
+- If manifest cannot be read: Continue with other detection methods
+- If no JAR files found: Report to user, create empty report
 
 ## Example Usage
 
-**Scenario 1: Scan a directory**
+**Scenario 1: Classify all JARs in a directory**
 ```
-User: Scan all JARs in /opt/myapp/lib for security vulnerabilities
-```
-
-**Scenario 2: Scan specific JARs**
-```
-User: Scan these JAR files: /path/to/app1.jar, /path/to/app2.jar
+User: Identify open-source components in /opt/myapp/lib
 ```
 
-**Scenario 3: Custom tool directory**
+**Scenario 2: Classify specific JARs**
 ```
-User: Use tools in /custom/tools to scan JARs in /myapp/jars
+User: Check if these JAR files are third-party: /path/to/app1.jar, /path/to/app2.jar
 ```
 
 ## Expected Output
 
-- A `result.json` file in the current working directory with detailed vulnerability findings
-- A `scan_summary.json` file in the current working directory with summary of all processed files
+- A `classification_report.json` file with detailed classification results
 - `third_party_cache.json` - AI classification result cache
 - `third_party_patterns.json` - Dynamically learned third-party patterns
 - `classification.log` - Classification log file
 - Summary statistics printed to console:
   - AI classifier status (enabled/disabled)
   - Total JARs found
-  - JARs scanned (non-third-party)
-  - JARs skipped (third-party)
-  - Total vulnerabilities found
-  - Breakdown by severity (CRITICAL, HIGH, MEDIUM, LOW)
-  - Classification method statistics
+  - Third-party JARs count
+  - Custom JARs count
+  - Classification method breakdown
 
 ## Output Files
 
 | File | Description |
 |------|-------------|
-| `result.json` | Detailed vulnerability findings |
-| `scan_summary.json` | Summary of all processed files with open-source status |
+| `classification_report.json` | Detailed classification results for all JARs |
 | `third_party_cache.json` | AI classification result cache (persisted) |
 | `third_party_patterns.json` | Dynamically learned third-party patterns (persisted) |
 | `classification.log` | Classification log for each JAR |
@@ -302,29 +238,28 @@ User: Use tools in /custom/tools to scan JARs in /myapp/jars
 ## Behavior Without LLMs
 
 - Hardcoded configuration in `scripts/llm_client.py` is used by default
-- If hardcoded config is empty and `.env` is missing, the scanner still works
+- If hardcoded config is empty and `.env` is missing, the identifier still works
 - Only uses filename patterns and manifest inspection to identify third-party components
-- Safe fallback: When uncertain, defaults to scanning
+- Safe fallback: When uncertain, defaults to custom code
 
 ## Implementation Notes
 
 When implementing this skill:
 1. Use Python for the main script (preferred for JSON handling and LLM API calls)
 2. Create helper functions for third-party detection (filename check + manifest check + AI classification)
-3. Use `subprocess` or `os.system` to execute scanning tools
-4. Use `json` module for parsing and writing results
-5. Make the script cross-platform compatible (Windows/Unix)
-6. Add verbose mode option for debugging
-7. Use standard library `urllib.request` for LLM API calls (no external dependencies)
-8. Support multiple LLM configurations with voting mechanism
-9. Implement classification caching and dynamic pattern learning
+3. Use `json` module for parsing and writing results
+4. Make the script cross-platform compatible (Windows/Unix)
+5. Add verbose mode option for debugging
+6. Use standard library `urllib.request` for LLM API calls (no external dependencies)
+7. Support multiple LLM configurations with voting mechanism
+8. Implement classification caching and dynamic pattern learning
 
 ## Environment Variables
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `JAR_SCANNER_HOME` | Base directory for data files (cache, patterns, logs) | Auto-detected |
-| `JAR_SCANNER_DEBUG` | Enable debug output (`1`, `true`, or `yes`) | Disabled |
+| `JAR_IDENTIFIER_HOME` | Base directory for data files (cache, patterns, logs) | Auto-detected |
+| `JAR_IDENTIFIER_DEBUG` | Enable debug output (`1`, `true`, or `yes`) | Disabled |
 | `LLM_BASE_URL` | LLM API base URL (overrides hardcoded) | From `HARDCODED_CONFIG` |
 | `LLM_API_KEY` | LLM API key (overrides hardcoded) | From `HARDCODED_CONFIG` |
 | `LLM_TIMEOUT` | Request timeout in seconds | `30` |
@@ -335,12 +270,12 @@ To enable debug output for troubleshooting:
 
 ```bash
 # Linux/macOS
-export JAR_SCANNER_DEBUG=1
-python scripts/jar_scanner.py /path/to/jars
+export JAR_IDENTIFIER_DEBUG=1
+python scripts/jar_identifier.py /path/to/jars
 
 # Windows
-set JAR_SCANNER_DEBUG=1
-python scripts/jar_scanner.py /path/to/jars
+set JAR_IDENTIFIER_DEBUG=1
+python scripts/jar_identifier.py /path/to/jars
 ```
 
 Debug mode shows:

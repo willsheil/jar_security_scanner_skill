@@ -1,28 +1,26 @@
 #!/usr/bin/env python3
 """
-JAR Security Scanner
-Scans JAR files for security vulnerabilities using tools from Skill directory.
+JAR Open-Source Identifier
+Identifies JAR files as third-party open-source components or custom application code.
 
 Features:
-- Third-party component detection with AI-based classification (MANDATORY)
-- Skips open-source libraries (log4j, spring, commons, etc.)
-- Runs multiple scanning tools sequentially
-- Merges all findings into unified report
+- Third-party component detection with AI-based classification
+- Three-layer detection: dynamic patterns + manifest inspection + AI
+- Dynamic pattern learning from AI classifications
+- Outputs detailed classification report
 """
 
 import os
 import sys
 import json
-import subprocess
 import zipfile
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
-import importlib.util
+from typing import List, Dict, Any, Optional
 
-# Debug mode - set JAR_SCANNER_DEBUG=1 to enable
-DEBUG_MODE = os.environ.get("JAR_SCANNER_DEBUG", "").lower() in ("1", "true", "yes")
+# Debug mode - set JAR_IDENTIFIER_DEBUG=1 to enable
+DEBUG_MODE = os.environ.get("JAR_IDENTIFIER_DEBUG", "").lower() in ("1", "true", "yes")
 
 
 def debug_log(message: str):
@@ -43,12 +41,12 @@ def _get_base_dir() -> str:
     Get the base directory for data files.
 
     Priority:
-    1. JAR_SCANNER_HOME environment variable
+    1. JAR_IDENTIFIER_HOME environment variable
     2. Parent directory of scripts/ (when running from project)
     3. Same directory as this script (when running as skill)
     """
     # Check environment variable first
-    env_home = os.environ.get("JAR_SCANNER_HOME")
+    env_home = os.environ.get("JAR_IDENTIFIER_HOME")
     if env_home and os.path.isdir(env_home):
         return env_home
 
@@ -68,7 +66,7 @@ def _get_base_dir() -> str:
 BASE_DIR = _get_base_dir()
 debug_log(f"BASE_DIR: {BASE_DIR}")
 
-# AI-based third-party classifier (MANDATORY)
+# AI-based third-party classifier
 THIRD_PARTY_CLASSIFIER_AVAILABLE = False
 CLASSIFIER_ERROR = None
 try:
@@ -101,10 +99,8 @@ except Exception as e:
     debug_log(f"Error loading classifier: {e}")
 
 # Third-party library patterns to skip (hardcoded base patterns)
-# Note: Removed generic naming conventions (*-all.jar, *-shaded.jar, *-with-dependencies.jar)
-# to avoid false positives on custom applications with similar naming.
-# Specific library patterns are learned dynamically via AI.
-THIRD_PARTY_PATTERNS = []  # No hardcoded patterns - all learned dynamically via AI
+# Note: No hardcoded patterns - all learned dynamically via AI
+THIRD_PARTY_PATTERNS = []
 
 # Known third-party vendors in manifests (hardcoded base vendors)
 THIRD_PARTY_VENDORS = [
@@ -322,21 +318,21 @@ def clear_classification_log():
     classification_log.clear()
 
 
-def is_third_party_jar(jar_path: str, verbose: bool = False) -> bool:
+def classify_jar_file(jar_path: str, verbose: bool = False) -> Dict[str, Any]:
     """
-    Determine if a JAR is a third-party component using hybrid approach.
+    Classify a JAR file as third-party or custom code.
 
     Detection priority (from fastest to slowest):
-    1. Hardcoded filename patterns (O(1))
-    2. Manifest inspection (O(1))
-    3. AI-based classification (O(n), MANDATORY)
+    1. Dynamic filename patterns (learned from AI)
+    2. Manifest inspection
+    3. AI-based classification
 
     Args:
         jar_path: Path to JAR file
         verbose: Print classification details
 
     Returns:
-        True if third-party, False if custom code
+        Dict with classification result
     """
     jar_name = os.path.basename(jar_path)
 
@@ -344,26 +340,35 @@ def is_third_party_jar(jar_path: str, verbose: bool = False) -> bool:
     if is_third_party_by_filename(jar_name):
         log_classification(jar_name, True, "filename_pattern", "high",
                           {"source": "dynamic_patterns"})
-        return True
+        return {
+            "jar_name": jar_name,
+            "is_third_party": True,
+            "method": "filename_pattern",
+            "confidence": "high"
+        }
 
     # 2. Check manifest vendor fields
     if is_third_party_by_manifest(jar_path):
         log_classification(jar_name, True, "manifest_vendor", "high",
                           {"source": "hardcoded_vendors"})
-        return True
+        return {
+            "jar_name": jar_name,
+            "is_third_party": True,
+            "method": "manifest_vendor",
+            "confidence": "high"
+        }
 
-    # 3. AI-based classification (MANDATORY)
+    # 3. AI-based classification
     if THIRD_PARTY_CLASSIFIER_AVAILABLE:
         try:
-            # Use the already imported classify_jar function
             debug_log(f"Calling AI classifier for: {jar_name}")
             result = classify_jar(jar_path)
 
-            if result.get("is_third_party"):
-                confidence = result.get("confidence", "unknown")
-                llm_details = result.get("details", {}).get("llm_details", {})
+            is_third_party = result.get("is_third_party", False)
+            confidence = result.get("confidence", "low")
+            llm_details = result.get("details", {}).get("llm_details", {})
 
-                # High confidence = skip, Medium = skip but verify, Low = scan (safe)
+            if is_third_party:
                 if confidence in ["high", "medium"]:
                     log_classification(jar_name, True, "ai_classification", confidence,
                                       {
@@ -371,17 +376,35 @@ def is_third_party_jar(jar_path: str, verbose: bool = False) -> bool:
                                           "total_llms": llm_details.get("total_llms", 0),
                                           "cached": result.get("cached", False)
                                       })
-                    return True
+                    return {
+                        "jar_name": jar_name,
+                        "is_third_party": True,
+                        "method": "ai_classification",
+                        "confidence": confidence,
+                        "details": result.get("details", {})
+                    }
                 else:
-                    # Low confidence - still scan
+                    # Low confidence - default to custom
                     log_classification(jar_name, False, "ai_classification", confidence,
                                       {"reason": "low_confidence_ai_says_third_party"})
+                    return {
+                        "jar_name": jar_name,
+                        "is_third_party": False,
+                        "method": "ai_classification",
+                        "confidence": confidence,
+                        "details": {"reason": "low_confidence_default_to_custom"}
+                    }
             else:
                 # AI says custom code
-                confidence = result.get("confidence", "unknown")
                 log_classification(jar_name, False, "ai_classification", confidence,
                                   {"reason": "ai_says_custom"})
-                return False  # Explicitly return False for custom code
+                return {
+                    "jar_name": jar_name,
+                    "is_third_party": False,
+                    "method": "ai_classification",
+                    "confidence": confidence,
+                    "details": result.get("details", {})
+                }
         except Exception as e:
             debug_log(f"AI classification error: {e}")
             log_classification(jar_name, False, "ai_error", "low",
@@ -389,10 +412,15 @@ def is_third_party_jar(jar_path: str, verbose: bool = False) -> bool:
     else:
         debug_log(f"AI classifier not available: {CLASSIFIER_ERROR}")
 
-    # 4. Default: scan (safe fallback)
+    # 4. Default: custom code (safe fallback)
     log_classification(jar_name, False, "fallback", "low",
                       {"reason": "no_matching_criteria"})
-    return False
+    return {
+        "jar_name": jar_name,
+        "is_third_party": False,
+        "method": "fallback",
+        "confidence": "low"
+    }
 
 
 def find_jar_files(directory: str) -> List[str]:
@@ -403,178 +431,6 @@ def find_jar_files(directory: str) -> List[str]:
             if file.endswith(".jar"):
                 jar_files.append(os.path.join(root, file))
     return jar_files
-
-
-def get_scanning_tools(skill_dir: str) -> List[str]:
-    """Get list of executable scanning tools from Skill directory."""
-    if not os.path.exists(skill_dir):
-        return []
-
-    tools = []
-    skill_path = Path(skill_dir)
-
-    # Cross-platform executable detection
-    for item in skill_path.iterdir():
-        if item.is_file():
-            # Unix: check executable bit
-            if os.access(item, os.X_OK):
-                tools.append(str(item))
-            # Python scripts
-            elif item.suffix.lower() == ".py":
-                tools.append(str(item))
-            # Windows: check extensions
-            elif item.suffix.lower() in [".exe", ".bat", ".cmd", ".ps1"]:
-                tools.append(str(item))
-            # Unix scripts
-            elif item.suffix.lower() == ".sh":
-                tools.append(str(item))
-
-    return sorted(tools)
-
-
-def run_scan_tool(
-    tool_path: str, jar_path: str, verbose: bool = False
-) -> Optional[List[Dict]]:
-    """Execute a scanning tool and parse JSON output."""
-    try:
-        if verbose:
-            print(f"  Running tool: {os.path.basename(tool_path)}")
-
-        # Execute tool with JAR path as argument
-        # On Windows, .py files need Python interpreter
-        if tool_path.endswith('.py'):
-            cmd = ['python', tool_path, jar_path]
-        else:
-            cmd = [tool_path, jar_path]
-        
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,  # 5 minute timeout per tool
-        )
-
-        if result.returncode != 0:
-            if verbose:
-                print(f"    Tool failed with return code {result.returncode}")
-                if result.stderr:
-                    print(f"    Error: {result.stderr[:200]}")
-            return None
-
-        # Parse JSON output
-        vulnerabilities = json.loads(result.stdout)
-
-        # Ensure we have a list
-        if isinstance(vulnerabilities, dict):
-            # If tool returned a dict with a vulnerabilities key
-            if "vulnerabilities" in vulnerabilities:
-                vulnerabilities = vulnerabilities["vulnerabilities"]
-            else:
-                # Wrap single dict in list
-                vulnerabilities = [vulnerabilities]
-
-        if not isinstance(vulnerabilities, list):
-            if verbose:
-                print(f"    Unexpected output format, expected list")
-            return None
-
-        # Add tool name to each vulnerability
-        tool_name = os.path.basename(tool_path)
-        for vuln in vulnerabilities:
-            if isinstance(vuln, dict):
-                vuln["tool"] = tool_name
-
-        if verbose:
-            print(f"    Found {len(vulnerabilities)} vulnerabilities")
-
-        return vulnerabilities
-
-    except subprocess.TimeoutExpired:
-        if verbose:
-            print(f"    Tool timed out after 5 minutes")
-        return None
-    except json.JSONDecodeError as e:
-        if verbose:
-            print(f"    Failed to parse JSON: {e}")
-        return None
-    except Exception as e:
-        if verbose:
-            print(f"    Error running tool: {e}")
-        return None
-
-
-def scan_jar(jar_path: str, tools: List[str], verbose: bool = False) -> List[Dict]:
-    """Scan a single JAR file with all tools."""
-    all_vulnerabilities = []
-
-    for tool in tools:
-        vulnerabilities = run_scan_tool(tool, jar_path, verbose)
-        if vulnerabilities:
-            all_vulnerabilities.extend(vulnerabilities)
-
-    return all_vulnerabilities
-
-
-def generate_result(
-    scan_directory: str,
-    total_jars: int,
-    jars_scanned: int,
-    jars_skipped: int,
-    results: List[Dict],
-) -> Dict:
-    """Generate the final result JSON structure."""
-    return {
-        "scan_timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "scan_directory": scan_directory,
-        "total_jars_found": total_jars,
-        "jars_scanned": jars_scanned,
-        "jars_skipped": jars_skipped,
-        "results": results,
-    }
-
-
-def generate_scan_summary(
-    scan_directory: str,
-    all_jars: List[Tuple[str, bool, int]],
-) -> Dict:
-    """
-    Generate the scan_summary.json structure.
-
-    Args:
-        scan_directory: The directory that was scanned
-        all_jars: List of tuples (file_name, is_open_source, vulnerability_count)
-
-    Returns:
-        Dictionary with scan summary structure
-    """
-    files = []
-    total_vulns = 0
-    open_source_count = 0
-    custom_count = 0
-
-    for file_name, is_open_source, vuln_count in all_jars:
-        files.append({
-            "file_name": file_name,
-            "is_open_source": is_open_source,
-            "vulnerability_count": vuln_count
-        })
-        if is_open_source:
-            open_source_count += 1
-        else:
-            custom_count += 1
-            total_vulns += vuln_count
-
-    return {
-        "scan_timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "scan_directory": scan_directory,
-        "files": files,
-        "summary": {
-            "total_files": len(files),
-            "open_source_files": open_source_count,
-            "custom_files": custom_count,
-            "total_vulnerabilities": total_vulns
-        }
-    }
 
 
 def generate_classification_report(scan_directory: str) -> Dict:
@@ -610,17 +466,12 @@ def generate_classification_report(scan_directory: str) -> Dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="JAR Security Scanner")
-    parser.add_argument("path", help="Directory path or JAR file to scan")
-    parser.add_argument(
-        "--skill-dir",
-        default="Skill",
-        help="Directory containing scanning tools (default: Skill)",
-    )
+    parser = argparse.ArgumentParser(description="JAR Open-Source Identifier")
+    parser.add_argument("path", help="Directory path or JAR file to classify")
     parser.add_argument(
         "--output",
-        default="result.json",
-        help="Output JSON file (default: result.json)",
+        default="classification_report.json",
+        help="Output JSON file (default: classification_report.json)",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
     args = parser.parse_args()
@@ -648,100 +499,57 @@ def main():
 
     if not jar_files:
         print("No JAR files found", file=sys.stderr)
-        result = generate_result(args.path, 0, 0, 0, [])
+        report = generate_classification_report(args.path)
         with open(args.output, "w") as f:
-            json.dump(result, f, indent=2)
+            json.dump(report, f, indent=2)
         sys.exit(0)
 
-    # Get scanning tools
-    tools = get_scanning_tools(args.skill_dir)
-    if not tools:
-        print(f"Warning: No scanning tools found in {args.skill_dir}", file=sys.stderr)
-        print("Proceeding without tools - results will be empty", file=sys.stderr)
-
-    # Filter and scan JARs
+    # Classify JARs
     results = []
-    jars_skipped = 0
-    all_jars_summary = []  # Track all JARs for scan_summary.json
-
     for jar_path in jar_files:
         jar_name = os.path.basename(jar_path)
+        if args.verbose:
+            print(f"Classifying: {jar_name}")
 
-        # Use enhanced third-party detection (AI MANDATORY)
-        if is_third_party_jar(jar_path, verbose=args.verbose):
-            jars_skipped += 1
-            # Record skipped JAR (open-source, 0 vulnerabilities)
-            all_jars_summary.append((jar_name, True, 0))
-            continue
+        result = classify_jar_file(jar_path, verbose=args.verbose)
+        results.append(result)
 
-        vulnerabilities = scan_jar(jar_path, tools, args.verbose)
+        if args.verbose:
+            status = "THIRD-PARTY" if result["is_third_party"] else "CUSTOM"
+            print(f"  Result: {status} (method={result['method']}, confidence={result['confidence']})")
 
-        # Record scanned JAR (custom, with vulnerability count)
-        all_jars_summary.append((jar_name, False, len(vulnerabilities)))
-
-        results.append(
-            {
-                "jar_file": jar_name,
-                "file_path": jar_path,
-                "vulnerabilities": vulnerabilities,
-            }
-        )
-
-    jars_scanned = len(results)
-    total_jars = len(jar_files)
-
-    # Generate result
-    result = generate_result(
-        scan_directory, total_jars, jars_scanned, jars_skipped, results
-    )
-
-    # Generate scan_summary.json
-    scan_summary = generate_scan_summary(scan_directory, all_jars_summary)
-    summary_output = "scan_summary.json"
+    # Generate report
+    report = generate_classification_report(scan_directory)
 
     # Write output
     with open(args.output, "w") as f:
-        json.dump(result, f, indent=2)
-
-    # Write scan_summary.json
-    with open(summary_output, "w") as f:
-        json.dump(scan_summary, f, indent=2)
+        json.dump(report, f, indent=2, ensure_ascii=False)
 
     # Print summary
-    print(f"\nScan complete!")
+    total_jars = len(jar_files)
+    third_party_count = sum(1 for r in results if r["is_third_party"])
+    custom_count = total_jars - third_party_count
+
+    print(f"\nClassification complete!")
     print(f"Total JARs found: {total_jars}")
-    print(f"JARs scanned: {jars_scanned}")
-    print(f"JARs skipped (third-party): {jars_skipped}")
+    print(f"Third-party (open-source): {third_party_count}")
+    print(f"Custom (application code): {custom_count}")
 
-    # Count vulnerabilities by severity
-    total_vulns = 0
-    severity_counts = {}
-    for jar_result in results:
-        for vuln in jar_result["vulnerabilities"]:
-            total_vulns += 1
-            severity = vuln.get("severity", "UNKNOWN").upper()
-            severity_counts[severity] = severity_counts.get(severity, 0) + 1
+    # Print method breakdown
+    print("\nClassification Methods Used:")
+    method_counts = {}
+    for entry in classification_log:
+        method = entry["method"]
+        method_counts[method] = method_counts.get(method, 0) + 1
+    for method, count in sorted(method_counts.items(), key=lambda x: -x[1]):
+        print(f"  {method}: {count} files")
 
-    print(f"Total vulnerabilities found: {total_vulns}")
-    if severity_counts:
-        print("Breakdown by severity:")
-        for severity, count in sorted(severity_counts.items(), reverse=True):
-            print(f"  {severity}: {count}")
+    print(f"\nReport written to: {args.output}")
 
-    print(f"\nResults written to: {args.output}")
-    print(f"Summary written to: scan_summary.json")
-
-    # Print classification log location
+    # Print log file location
     if classification_log:
         log_file = get_log_file_path()
         print(f"Classification log: {log_file}")
-        print("\nClassification Methods Used:")
-        method_counts = {}
-        for entry in classification_log:
-            method = entry["method"]
-            method_counts[method] = method_counts.get(method, 0) + 1
-        for method, count in sorted(method_counts.items(), key=lambda x: -x[1]):
-            print(f"  {method}: {count} files")
 
 
 if __name__ == "__main__":
